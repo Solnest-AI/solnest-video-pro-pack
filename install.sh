@@ -42,7 +42,7 @@ fi
 
 # 1. The kit files: this copy of the repo if we are running from one, else a download.
 SRC=""
-TMP="$(mktemp -d 2>/dev/null || mktemp -d -t video-pro-pack)"
+TMP="$(mktemp -d "${TMPDIR:-$HOME}/solnest.XXXXXXXX")" || { echo "ERROR: Could not create the setup folder." >&2; exit 2; }
 DEST_REAL=""
 [ -d "$DEST" ] && DEST_REAL="$(cd "$DEST" && pwd -P)"
 if [ -n "$HERE" ] && [ -n "$DEST_REAL" ] && [ "$HERE" = "$DEST_REAL" ]; then
@@ -148,25 +148,30 @@ echo "[ok] Python    $PY"
 
 # 3. The launcher: the updater always runs through bin/py, so it never depends on PATH.
 mkdir -p "$DEST/bin"
-cat > "$DEST/bin/py" <<EOF
-#!/bin/sh
+# Keep the old launcher until a new one actually executes Python.
+candidate="$(mktemp "$DEST/bin/.py.XXXXXXXX")" || exit 2
+quoted="$(MSYS2_ARG_CONV_EXCL='*' "$PY" -c 'import shlex,sys;print(shlex.quote(sys.argv[1]))' "$PY" | tr -d '\r')" || exit 2
+if [ -z "$quoted" ] || ! printf '%s\n' '#!/bin/sh
 # Python launcher for the Video Pro Pack, written by install.sh.
-# Runs the Python found at install time; falls back to whatever works if it moved.
-P="$PY"
-if [ -x "\$P" ]; then exec "\$P" "\$@"; fi
+# Runs the Python found at install time; falls back to whatever works if it moved.' "P=$quoted" 'if [ -x "$P" ]; then exec "$P" "$@"; fi
 for c in python3 python; do
-  q="\$(command -v "\$c" 2>/dev/null)" || continue
-  case "\$q" in
+  q="$(command -v "$c" 2>/dev/null)" || continue
+  case "$q" in
     *WindowsApps*) continue ;;
     /usr/bin/python3) xcode-select -p >/dev/null 2>&1 || continue ;;
   esac
-  "\$q" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1 && exec "\$q" "\$@"
+  "$q" -c '"'"'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)'"'"' >/dev/null 2>&1 && exec "$q" "$@"
 done
-if command -v py >/dev/null 2>&1; then exec py -3 "\$@"; fi
+if command -v py >/dev/null 2>&1; then exec py -3 "$@"; fi
 echo "ERROR: no Python found. Run the Video Pro Pack installer again." >&2
-exit 1
-EOF
-chmod +x "$DEST/bin/py"
+exit 1' > "$candidate" ||
+   ! chmod +x "$candidate" ||
+   [ "$("$candidate" -c 'print(3291)' | tr -d '\r')" != 3291 ] ||
+   ! mv -f "$candidate" "$DEST/bin/py"; then
+  rm -f "$candidate"
+  echo "ERROR: launcher verification failed. Check folder permissions and free space." >&2
+  exit 2
+fi
 if [ "$WIN" = 1 ]; then
   WPY="$(cygpath -w "$PY" 2>/dev/null || echo "$PY")"
   printf '@echo off\r\nrem Python launcher for the Video Pro Pack (PowerShell / cmd), written by install.sh.\r\n"%s" %%*\r\nexit /b %%errorlevel%%\r\n' "$WPY" > "$DEST/bin/py.cmd"
